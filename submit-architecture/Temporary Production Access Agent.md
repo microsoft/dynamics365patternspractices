@@ -74,7 +74,7 @@ The numbers match the arrows in the architecture diagram.
 6. **The exact scope is authorized.** When the policy requires approval, the request goes to the manager, or to the nearest available team lead, and the SLA applies. They approve the full scope: the user, the DevOps task, the production environment, the role IDs, the organizations, Merge or Replace, and the start and end time. When the policy doesn’t require a person, the flow records a policy-based authorization for the same scope. If any of it changes, the request needs a new authorization.
 7. **The flow checks everything again, then F&O activates the roles.** Time may have passed since step 4, so immediately before it creates the F&O session, the flow:
     - Repeats the step 4 checks: the requester is still in the authorized team, the work item is still active and assigned to the requester, and the access policy still allows the environment.
-    - Validates the authorized role IDs, organizations, session type and duration against the role policy that is active at that moment, not the version used when the request was approved.
+    - Validates the authorized role IDs, organizations, session type and duration against the role policy that is active at that moment, not the version used when the request was approved. It also verifies that the recorded decision satisfies the active policy's approval requirements, including approval by an authorized person when required. If it does not, the check fails and a new authorization is required before access can be granted.
     - Compares the activation input with the authorized scope.
     - Compares the license those roles require with the license the user has.
 
