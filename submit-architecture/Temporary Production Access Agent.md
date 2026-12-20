@@ -6,7 +6,7 @@ Dec 20, 2026 · Umar Shahzad
 
 Developers and consultants sometimes need production access to investigate an issue in Dynamics 365 F&O. This solution gives them that access for a limited time, with a work item behind it and a case report at the end.
 
-The request starts as a short message in Teams. An agent checks it, a manager steps in when more access is needed, and F&O gives the user their original roles back when the session is over.
+The request starts as a short message in Teams. An agent checks it, a manager approves the exact security roles when the policy requires it, and F&O gives the user their original roles back when the session is over.
 
 I designed it for a retail company with many subcontractors, several project teams and audits that can come at any time.
 
@@ -33,7 +33,7 @@ The solution already supports the three principles. In these companies I would g
 | Principle | What the solution does | What I would add |
 | --- | --- | --- |
 | Verify explicitly | Checks the DevOps task, the user, the team and the manager on every request | Multifactor sign-in and a managed device before the user gets into F&O |
-| Least privilege | Suggests the license that fits the issue, and returns the original roles when the session ends | A short maximum time, and a person approving every request, not only the higher ones |
+| Least privilege | Grants only role IDs that the policy allows, and returns the original roles when the session ends | A short maximum time, and a person approving every role set, not only those where the policy asks for it |
 | Assume breach | Logs sign-ins and role changes, and creates a report for each case | An alert to the security team when a session starts, and decision records that administrators can’t change |
 
 **Check your cloud before you plan anything.** The Fin & Ops Apps connector isn’t available for Copilot Studio or Power Automate in the US Government GCC High and DoD regions ([connector reference](https://learn.microsoft.com/en-us/connectors/dynamicsax)). Companies there need another way to reach F&O.
@@ -58,7 +58,7 @@ The design has three zones: people and their channel, the Power Platform environ
 
 Inside Power Platform, each product has one job. Copilot Studio understands the request. Power Automate does the steps that must run the same way every time. Dataverse keeps the rules and the history.
 
-The agent suggests and routes. It doesn’t approve higher access, and that was a deliberate choice.
+The agent suggests and routes. It can’t approve a request or grant a role, and that was a deliberate choice.
 
 ## Dataflow
 
@@ -68,23 +68,34 @@ The numbers match the arrows in the architecture diagram.
 2. **The access agent reads the request.** It picks out the keywords and the task number. Its replies go back to the same channel.
 3. **The agent checks the task in Azure DevOps.** If the task doesn’t exist, the agent asks for a valid one and the request waits.
 4. **A flow looks up and authorizes the user.** Using the authenticated Teams sender identity, it finds out if the person is internal or external, which team they belong to, and who their manager is. It then verifies against Dataverse policy that the requester is authorized for the validated work item and target production environment; if that check fails, it rejects the request before proceeding.
-5. **The license sub-agent makes a suggestion.** It looks for the license that best covers the issue. The user accepts it, or asks for a higher one based on their role.
-6. **The manager decides on higher requests.** The request goes to the manager, or to the nearest available team lead, and the SLA applies.
-7. **F&O activates the access.** The approved request is added to temporary role management, and the batch job activates the user.
+5. **The role sub-agent proposes security roles.** It matches the issue to the role policy in Dataverse and puts the exact role IDs in the request. The user accepts the set, or asks for other roles that the policy allows.
+6. **The manager approves that exact set.** When the policy requires approval, the request goes to the manager, or to the nearest available team lead, and the SLA applies. They approve the listed role IDs, the organizations, Merge or Replace, and the start and end time. If any of it changes, the request needs a new approval.
+7. **The flow checks licensing, then F&O activates the roles.** The flow compares the license those roles require with the license the user has. If it isn’t covered, the request stops and nothing is activated. If it is, the approved role IDs go into temporary role management, and the batch job activates them.
 8. **The session ends.** The user gets their original roles back, and the sign-in and role change logs are collected.
-9. **The case report is ready.** It has the DevOps task attached and shows why access was needed, who approved it and what was granted.
+9. **The case report is ready.** It has the DevOps task attached and shows why access was needed, who approved it, which role IDs were granted and the result of the license check.
 
 ## Components
 
 | Component | Job in this solution | Good to know |
 | --- | --- | --- |
 | Microsoft Teams | The channel for requests, and the cards people answer | New messages are picked up every three minutes, and replies don’t start the flow ([Teams connector](https://learn.microsoft.com/en-us/connectors/teams/)) |
-| Copilot Studio | The access agent and the license sub-agent | A child agent gets its own instructions and knowledge inside the main agent ([child agents](https://learn.microsoft.com/microsoft-copilot-studio/add-agent-child-agent)) |
-| Power Automate | Four flows: user lookup, approval and SLA, access activation, case report | One flow per job makes it easier to test and to find what failed |
-| Dataverse | Users and teams, license rules, requests and SLA, decisions and reports | Keep the rules here, so a change doesn’t mean editing the agent |
+| Copilot Studio | The access agent and the role sub-agent | A child agent gets its own instructions and knowledge inside the main agent ([child agents](https://learn.microsoft.com/microsoft-copilot-studio/add-agent-child-agent)) |
+| Power Automate | Four flows: user lookup, approval and SLA, access activation with the license check, case report | One flow per job makes it easier to test and to find what failed |
+| Dataverse | Users and teams, role policy, license requirements, requests and SLA, decisions and reports | Role policy and license requirements are separate tables. A change to either doesn’t mean editing the agent |
 | Azure DevOps | The work item that justifies the access | No work item, no request |
 | Microsoft Entra ID | Who the user is, their manager, and whether they are a guest | External users may have no manager registered, so plan for a sponsor |
 | Dynamics 365 F&O | Temporary role management, the batch job and the logs | Only system administrators can start a session ([temporary role management](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/fin-ops/sysadmin/temp-role-mgmt)) |
+
+### Rules in Dataverse
+
+The role policy decides what may be granted. The license requirements only decide whether the user is covered for it, and they’re never used to choose a role.
+
+| Table | What it holds | Used when |
+| --- | --- | --- |
+| Role policy | Allowed role IDs for each type of issue, who may request them, if approval is required, Merge or Replace, and the maximum time | The sub-agent proposes roles, and the flow validates them |
+| License requirements | The license each role needs | The flow checks licensing, just before activation |
+| Requests | DevOps task, user, exact role IDs, organizations, Merge or Replace, start and end time | From the first message to the end of the session |
+| Decisions | Who approved, when, the exact role IDs they approved, and the result of the license check | Approval, activation and the case report |
 
 ## Scenario details
 
@@ -102,7 +113,11 @@ The choices line up with two sets of Microsoft guidance. [Power Platform Well-Ar
 
 **No task, no access.** The DevOps task is the reason for the access. It’s checked first, before anyone spends time on the request. It also starts the audit trail that the [Security principles](https://learn.microsoft.com/en-us/power-platform/well-architected/security/principles) ask for under *Design to protect confidentiality*.
 
-**Suggest low, then escalate.** The sub-agent proposes the license that fits the issue. The user can ask for more, but then a person has to approve it. This is least privilege from the same [Security principles](https://learn.microsoft.com/en-us/power-platform/well-architected/security/principles): the right permissions, for the right person, for the right time.
+**Suggest low, then escalate.** The sub-agent proposes the smallest set of policy-approved roles that fits the issue. The user can ask for other roles, but only from the policy, and a person approves the exact set when the policy requires it. This is least privilege from the same [Security principles](https://learn.microsoft.com/en-us/power-platform/well-architected/security/principles): the right permissions, for the right person, for the right time.
+
+**Approve roles, check licenses.** A security role decides what a user can do in F&O. A license doesn’t give any permissions, and the same license can cover many different roles. Approving a license would therefore leave the real access open.
+
+So the request, the approval and the activation all use the same list of role IDs. Licensing is a separate check before activation, because the requirement follows from the roles a user has ([user licensing requirements](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/sysadmin/stay-compliant-user-license-requirement)).
 
 **Use what F&O already has.** Temporary role management handles the start, the end and the return to the original roles. I saw no reason to build that again. The [Reliability principles](https://learn.microsoft.com/en-us/power-platform/well-architected/reliability/principles) say the same under *Keep it simple*: use what the platform gives you.
 
@@ -114,7 +129,8 @@ The choices line up with two sets of Microsoft guidance. [Power Platform Well-Ar
 
 - **The connection account is the first thing to review.** The Fin & Ops Apps connector doesn’t currently support service principal sign-in ([connector reference](https://learn.microsoft.com/en-us/connectors/dynamicsax)). The flow therefore needs a user account, and that account must be allowed to start sessions. Give it one purpose, let security own it, and monitor it.
 - **Set your own maximum time.** F&O has no limit on how long a temporary session can be. Put the limit in the flow.
-- **Treat the Teams message as input, never as a decision.** The license must come from the rules in Dataverse, whatever the message says.
+- **Treat the Teams message as input, never as a decision.** Role IDs must come from the role policy in Dataverse. The flow rejects any ID that isn’t on the list, whatever the message or the agent says.
+- **Activate only what was approved.** Right before activation, the flow compares the role IDs in the request with the approved ones. Any difference stops the request. A passed license check never replaces an approval.
 
 ### Approvals
 
@@ -138,17 +154,17 @@ The choices line up with two sets of Microsoft guidance. [Power Platform Well-Ar
 ### Cost
 
 - The Fin & Ops Apps connector is premium, so check the Power Automate licensing before you start.
-- Plan for Copilot Studio usage, and for the F&O license a temporary role may require. Ask your licensing partner about the second one early.
+- Plan for Copilot Studio usage, and for the F&O license the temporary roles may require. With Merge, look at the existing and temporary roles together. Ask your licensing partner about this early.
 
 ## Implementing the solution
 
 1. **Agree on the rules first.** Which roles can be requested, for how long, who approves, and who steps in when the manager is away. Get security and audit to sign off on it.
 2. **Test temporary role management by hand.** Run a few Merge and Replace sessions in a sandbox, and read the logs afterwards. You need to know how it behaves before you automate it.
 3. **Check how the flow will create a session.** The connector only reaches data entities that have the public API enabled ([Microsoft training module](https://learn.microsoft.com/en-us/training/modules/connect-power-platform-finance-operations/1-connect-flow)). You may need a custom entity, so find out early.
-4. **Set up Dataverse.** Start with the users, teams and license rules. Add the request and decision tables after that.
+4. **Set up Dataverse.** Start with the users, teams and role policy. Then add the license requirements as a separate table, and the request and decision tables last.
 5. **Build the flows one at a time.** Start with the user lookup, then approval, activation and the case report.
-6. **Add the agent last.** Connect the access agent to the flows, then add the license sub-agent. By then you know the process works without AI in it.
-7. **Test the bad cases.** A task number that doesn’t exist, a manager on holiday, a rejected request, a session that should have ended.
+6. **Add the agent last.** Connect the access agent to the flows, then add the role sub-agent. By then you know the process works without AI in it.
+7. **Test the bad cases.** A task number that doesn’t exist, a role that isn’t in the policy, roles changed after approval, a user without the right license, a manager on holiday, a rejected request, a session that should have ended.
 8. **Pilot with one team.** Look at the first reports together with your auditor before you open it to everyone.
 
 ## Related resources
@@ -162,6 +178,7 @@ The choices line up with two sets of Microsoft guidance. [Power Platform Well-Ar
 - [What is Zero Trust?](https://learn.microsoft.com/en-us/security/zero-trust/zero-trust-overview)
 - [Power Platform Well-Architected pillars](https://learn.microsoft.com/en-us/power-platform/well-architected/pillars)
 - [Dynamics 365 solution architecture design pillars](https://learn.microsoft.com/dynamics365/guidance/implementation-guide/solution-architecture-design-pillars)
+- [Stay compliant with user licensing requirements](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/sysadmin/stay-compliant-user-license-requirement)
 
 ## Contributors
 
