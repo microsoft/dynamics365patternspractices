@@ -148,7 +148,7 @@ So the request, the approval and the activation all use the same list of role ID
 ### Operations
 
 - **Count the waiting time in the SLA.** Teams can take up to three minutes to pick up a message, and the batch job has its own schedule.
-- **Monitor the batch job.** If it stops, users don’t get access, and open sessions may not close on time.
+- **Monitor the batch job and session deadlines independently.** Alert security if the job stops or a session remains active past its approved end time. Use a tested escalation and emergency revocation procedure that does not depend on that batch job, and verify that the elevated access has ended.
 - **Use a standard channel.** Posting messages and cards to a private channel isn’t supported today.
 
 ### Cost
