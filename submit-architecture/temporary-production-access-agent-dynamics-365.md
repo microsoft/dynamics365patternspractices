@@ -2,9 +2,8 @@
 title: Temporary production access agent for finance and operations apps
 description: Give developers and consultants temporary, audited production access in Dynamics 365 finance and operations apps with Copilot Studio and Power Automate.
 author: umaraj79
-ms.author: edupont
+ms.author: Umar Shahzad
 ms.topic: article
-ms.reviewer: edupont
 ms.date: 12/20/2026
 ---
 
