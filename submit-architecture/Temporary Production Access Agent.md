@@ -20,7 +20,7 @@ The solution pays off when several of these are true at the same time:
 - You must be able to show who had access, why, and who approved it.
 - Managers sit in different teams, and it isn’t always clear who should approve.
 - System administrator access is the exception, and you want to keep it that way.
-- You work by Zero Trust, so nobody has standing access to production, whoever they are.
+- You work by Zero Trust, and want developers and consultants to have no standing access to production.
 
 For a small team with one manager and normal security demands, this is more than you need. Use temporary role management by hand and keep the log tidy.
 
@@ -28,13 +28,15 @@ For a small team with one manager and normal security demands, this is more than
 
 Defense suppliers, critical infrastructure and other companies with strict security rules have the same access problem, but a mistake costs them far more. Many of them follow Zero Trust: never trust, always verify ([Microsoft’s overview](https://learn.microsoft.com/en-us/security/zero-trust/zero-trust-overview)).
 
-The solution already supports the three principles. In these companies I would go further on each one.
+The solution supports the three principles for developers and consultants. In these companies I would go further on each one.
 
 | Principle | What the solution does | What I would add |
 | --- | --- | --- |
 | Verify explicitly | Checks the DevOps task, the user, the team and the manager on every request | Multifactor sign-in and a managed device before the user gets into F&O |
 | Least privilege | Grants only role IDs that the policy allows, and returns the original roles when the session ends | A short maximum time, and a person approving every role set, not only those where the policy asks for it |
 | Assume breach | Logs sign-ins and role changes, and creates a report for each case | An alert to the security team when a session starts, and decision records that administrators can’t change |
+
+**Know the exception.** The goal of no standing access covers developers and consultants. It doesn’t cover the account that the flow uses to start sessions. That account needs the System administrator role in F&O, and this design doesn’t limit that in time. Record it as an approved exception, with an owner and a review date. The controls are listed under [Security](#security).
 
 **Check your cloud before you plan anything.** The Fin & Ops Apps connector isn’t available for Copilot Studio or Power Automate in the US Government GCC High and DoD regions ([connector reference](https://learn.microsoft.com/en-us/connectors/dynamicsax)). Companies there need another way to reach F&O.
 
@@ -64,15 +66,15 @@ The agent suggests and routes. It can’t approve a request or grant a role, and
 
 The numbers match the arrows in the architecture diagram.
 
-1. **The requester asks in Teams.** A short message is enough: what the issue is, what access is needed, and the DevOps task number.
+1. **The requester asks in Teams.** A short message is enough: what the issue is, what access is needed, which production environment it’s for, and the DevOps task number.
 2. **The access agent reads the request.** It picks out the keywords and the task number. Its replies go back to the same channel.
 3. **The agent checks the task in Azure DevOps.** If the task doesn’t exist, the agent asks for a valid one and the request waits.
-4. **A flow looks up and authorizes the user.** Using the authenticated Teams sender identity, it finds out if the person is internal or external, which team they belong to, and who their manager is. It then verifies against Dataverse policy that the requester is authorized for the validated work item and target production environment; if that check fails, it rejects the request before proceeding.
+4. **A flow looks up and authorizes the user.** Using the authenticated Teams sender identity, it finds out if the person is internal or external, which team they belong to, and who their manager is. It then checks the access policy in Dataverse to verify that the requester is authorized for the validated work item and the target production environment. If that check fails, it rejects the request before proceeding.
 5. **The role sub-agent proposes security roles.** It matches the issue to the role policy in Dataverse and puts the exact role IDs in the request. The user accepts the set, or asks for other roles that the policy allows.
-6. **The manager approves that exact set.** When the policy requires approval, the request goes to the manager, or to the nearest available team lead, and the SLA applies. They approve the listed role IDs, the organizations, Merge or Replace, and the start and end time. If any of it changes, the request needs a new approval.
-7. **The flow checks licensing, then F&O activates the roles.** The flow compares the license those roles require with the license the user has. If it isn’t covered, the request stops and nothing is activated. If it is, the approved role IDs go into temporary role management, and the batch job activates them.
-8. **The session ends.** The user gets their original roles back, and the sign-in and role change logs are collected.
-9. **The case report is ready.** It has the DevOps task attached and shows why access was needed, who approved it, which role IDs were granted and the result of the license check.
+6. **The exact scope is authorized.** When the policy requires approval, the request goes to the manager, or to the nearest available team lead, and the SLA applies. They approve the full scope: the user, the DevOps task, the production environment, the role IDs, the organizations, Merge or Replace, and the start and end time. When the policy doesn’t require a person, the flow records a policy-based authorization for the same scope. If any of it changes, the request needs a new authorization.
+7. **The flow checks scope and licensing, then F&O activates the roles.** The flow first compares the activation input with the authorized scope, and stops if anything differs. Then it compares the license those roles require with the license the user has. If it isn’t covered, the request stops and nothing is activated. If it is, the approved role IDs go into temporary role management, and the batch job activates them.
+8. **The session ends.** The user gets their original roles back, and the sign-in and role change logs are collected. The flow also saves when the roles were actually activated and revoked, and if it worked.
+9. **The case report is ready.** It has the DevOps task attached and shows who had access, in which production environment, which role IDs were granted, why access was needed, who or which policy rule authorized it and the result of the license check. It also shows the planned times next to the actual activation and revocation times, and if each one succeeded. A session that closed late is therefore visible in the report.
 
 ## Components
 
@@ -92,10 +94,20 @@ The role policy decides what may be granted. The license requirements only decid
 
 | Table | What it holds | Used when |
 | --- | --- | --- |
-| Role policy | Allowed role IDs for each type of issue, who may request them, if approval is required, Merge or Replace, and the maximum time | The sub-agent proposes roles, and the flow validates them |
+| Users and teams | Team membership, manager or sponsor, and the access policy: which team may request access, for which DevOps projects and work item types, in which production environments | The flow authorizes the requester in step 4 |
+| Role policy | Allowed role IDs for each type of issue, who may request them, the allowed organizations, if approval is required, Merge or Replace, and the maximum time | The sub-agent proposes roles, and the flow validates them |
 | License requirements | The license each role needs | The flow checks licensing, just before activation |
-| Requests | DevOps task, user, exact role IDs, organizations, Merge or Replace, start and end time | From the first message to the end of the session |
-| Decisions | Who approved, when, the exact role IDs they approved, and the result of the license check | Approval, activation and the case report |
+| Requests | DevOps task, user, target production environment, exact role IDs, organizations, Merge or Replace, start and end time | From the first message to the end of the session |
+| Decisions and reports | The full authorized scope (user, DevOps task, environment, role IDs, organizations, Merge or Replace, start and end time), who approved it or which policy rule and version allowed it, when, the result of the license check, and the actual activation and revocation times with their outcome | Approval, activation, the end of the session and the case report |
+
+**How the access policy is checked.** The request passes step 4 only when all of these are true:
+
+- The requester is an active member of the team in the policy.
+- The work item belongs to a DevOps project and has a type that the policy allows for that team.
+- The work item is active, and assigned to the requester.
+- The target production environment is one that the policy allows for the same team and project.
+
+One active policy row must match the team, the project, the work item type and the environment together. If no row matches, the flow rejects the request and saves the reason.
 
 ## Scenario details
 
@@ -117,7 +129,7 @@ The choices line up with two sets of Microsoft guidance. [Power Platform Well-Ar
 
 **Approve roles, check licenses.** A security role decides what a user can do in F&O. A license doesn’t give any permissions, and the same license can cover many different roles. Approving a license would therefore leave the real access open.
 
-So the request, the approval and the activation all use the same list of role IDs. Licensing is a separate check before activation, because the requirement follows from the roles a user has ([user licensing requirements](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/sysadmin/stay-compliant-user-license-requirement)).
+So the request, the authorization and the activation all use the same scope, with the exact role IDs in it. Licensing is a separate check before activation, because the requirement follows from the roles a user has ([user licensing requirements](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/sysadmin/stay-compliant-user-license-requirement)).
 
 **Use what F&O already has.** Temporary role management handles the start, the end and the return to the original roles. I saw no reason to build that again. The [Reliability principles](https://learn.microsoft.com/en-us/power-platform/well-architected/reliability/principles) say the same under *Keep it simple*: use what the platform gives you.
 
@@ -127,10 +139,10 @@ So the request, the approval and the activation all use the same list of role ID
 
 ### Security
 
-- **The connection account is the first thing to review.** The Fin & Ops Apps connector doesn’t currently support service principal sign-in ([connector reference](https://learn.microsoft.com/en-us/connectors/dynamicsax)). The flow therefore needs a user account, and that account must be allowed to start sessions. Give it one purpose, let security own it, and monitor it.
+- **The connection account is the first thing to review.** The Fin & Ops Apps connector doesn’t currently support service principal sign-in ([connector reference](https://learn.microsoft.com/en-us/connectors/dynamicsax)). The flow therefore needs a user account, and only system administrators can start sessions. This is a privileged account with standing production access, and the one automation exception in this design. Use it only for this flow. People should sign in with it only to set up or renew the connection, under a controlled and logged procedure. Let security own it, limit who can edit the flow and its connection, and review the account regularly. Send an alert on any sign-in or role change that doesn’t match an authorized request.
 - **Set your own maximum time.** F&O has no limit on how long a temporary session can be. Put the limit in the flow.
 - **Treat the Teams message as input, never as a decision.** Role IDs must come from the role policy in Dataverse. The flow rejects any ID that isn’t on the list, whatever the message or the agent says.
-- **Activate only what was approved.** Right before activation, the flow compares the role IDs in the request with the approved ones. Any difference stops the request. A passed license check never replaces an approval.
+- **Activate only what was approved.** Right before activation, the flow compares the full activation input with the scope stored in the decision record: user, DevOps task, environment, role IDs, organizations, Merge or Replace, and start and end time. Any difference stops the request. A missing decision record stops it too, also when the policy doesn’t require a person. A passed license check never replaces an authorization.
 
 ### Approvals
 
@@ -148,7 +160,7 @@ So the request, the approval and the activation all use the same list of role ID
 ### Operations
 
 - **Count the waiting time in the SLA.** Teams can take up to three minutes to pick up a message, and the batch job has its own schedule.
-- **Monitor the batch job and session deadlines independently.** Alert security if the job stops or a session remains active past its approved end time. Use a tested escalation and emergency revocation procedure that does not depend on that batch job, and verify that the elevated access has ended.
+- **Monitor the batch job.** If it stops, users don’t get access, and open sessions may not close on time. Send an alert when a session is still active after its planned end.
 - **Use a standard channel.** Posting messages and cards to a private channel isn’t supported today.
 
 ### Cost
@@ -158,13 +170,13 @@ So the request, the approval and the activation all use the same list of role ID
 
 ## Implementing the solution
 
-1. **Agree on the rules first.** Which roles can be requested, for how long, who approves, and who steps in when the manager is away. Get security and audit to sign off on it.
+1. **Agree on the rules first.** Which teams can request access, for which DevOps projects and environments, which roles, for how long, who approves, and who steps in when the manager is away. Get security and audit to sign off on it, including the exception for the privileged automation account.
 2. **Test temporary role management by hand.** Run a few Merge and Replace sessions in a sandbox, and read the logs afterwards. You need to know how it behaves before you automate it.
 3. **Check how the flow will create a session.** The connector only reaches data entities that have the public API enabled ([Microsoft training module](https://learn.microsoft.com/en-us/training/modules/connect-power-platform-finance-operations/1-connect-flow)). You may need a custom entity, so find out early.
-4. **Set up Dataverse.** Start with the users, teams and role policy. Then add the license requirements as a separate table, and the request and decision tables last.
+4. **Set up Dataverse.** Start with the users, teams, access policy and role policy. Then add the license requirements as a separate table, and the request and decision tables last.
 5. **Build the flows one at a time.** Start with the user lookup, then approval, activation and the case report.
 6. **Add the agent last.** Connect the access agent to the flows, then add the role sub-agent. By then you know the process works without AI in it.
-7. **Test the bad cases.** A task number that doesn’t exist, a role that isn’t in the policy, roles changed after approval, a user without the right license, a manager on holiday, a rejected request, a session that should have ended.
+7. **Test the bad cases.** A task number that doesn’t exist, a work item from another team’s project, an environment the team isn’t allowed to use, a role that isn’t in the policy, any part of the scope changed after authorization, a missing decision record, a user without the right license, a manager on holiday, a rejected request, a session that should have ended.
 8. **Pilot with one team.** Look at the first reports together with your auditor before you open it to everyone.
 
 ## Related resources
