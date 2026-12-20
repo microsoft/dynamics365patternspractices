@@ -67,20 +67,31 @@ The agent suggests and routes. It can’t approve a request or grant a role, and
 The numbers match the arrows in the architecture diagram.
 
 1. **The requester asks in Teams.** A short message is enough: what the issue is, what access is needed, which production environment it’s for, and the DevOps task number.
-2. **The access agent reads the request.** It picks out the keywords and the task number. Its replies go back to the same channel.
-3. **The agent checks the task in Azure DevOps.** If the task doesn’t exist, the agent asks for a valid one and the request waits.
+2. **The access agent reads the request.** It picks out the keywords and the task number, and saves the request with a unique request ID. From here on, every question goes to the requester as a direct card with that ID, not as a reply in the channel.
+3. **The agent checks the task in Azure DevOps.** If the task doesn’t exist, the requester gets a card to enter a valid one. The request waits for that answer, and the new task number is checked again.
 4. **A flow looks up and authorizes the user.** Using the authenticated Teams sender identity, it finds out if the person is internal or external, which team they belong to, and who their manager is. It then checks the access policy in Dataverse to verify that the requester is authorized for the validated work item and the target production environment. If that check fails, it rejects the request before proceeding.
-5. **The role sub-agent proposes security roles.** It matches the issue to the role policy in Dataverse and puts the exact role IDs in the request. The user accepts the set, or asks for other roles that the policy allows.
+5. **The role sub-agent proposes security roles.** It matches the issue to the role policy in Dataverse and puts the exact role IDs in the request. The requester gets a card to accept the set, or to choose other roles that the policy allows. A new choice is validated again before it goes on.
 6. **The exact scope is authorized.** When the policy requires approval, the request goes to the manager, or to the nearest available team lead, and the SLA applies. They approve the full scope: the user, the DevOps task, the production environment, the role IDs, the organizations, Merge or Replace, and the start and end time. When the policy doesn’t require a person, the flow records a policy-based authorization for the same scope. If any of it changes, the request needs a new authorization.
-7. **The flow checks scope, eligibility and licensing, then F&O activates the roles.** The flow first compares the activation input with the authorized scope, and stops if anything differs. Then it compares the license those roles require with the license the user has. If it isn’t covered, the request stops and nothing is activated. Immediately before submitting the session, the flow repeats the requester and work item checks from step 4 and validates the authorized scope and authorization against the current role policy. If eligibility or policy no longer permits the request, or the authorization no longer satisfies the policy, nothing is submitted; the request must pass the checks and obtain a new authorization before proceeding. Otherwise, the approved role IDs go into temporary role management, and the batch job activates them.
+7. **The flow checks scope and licensing, then F&O activates the roles.** The flow first compares the activation input with the authorized scope, and stops if anything differs. Then it compares the license those roles require with the license the user has. If it isn’t covered, the request stops and nothing is activated. If it is, the approved role IDs go into temporary role management, and the batch job activates them.
 8. **The session ends.** The user gets their original roles back, and the sign-in and role change logs are collected. The flow also saves when the roles were actually activated and revoked, and if it worked.
 9. **The case report is ready.** It has the DevOps task attached and shows who had access, in which production environment, which role IDs were granted, why access was needed, who or which policy rule authorized it and the result of the license check. It also shows the planned times next to the actual activation and revocation times, and if each one succeeded. A session that closed late is therefore visible in the report.
+
+### How follow-up answers get back to the request
+
+The channel message only starts a request. The trigger ignores replies in a thread ([Teams connector](https://learn.microsoft.com/en-us/connectors/teams/)), so corrections and role choices need their own path:
+
+1. The flow sends an adaptive card directly to the requester and waits for the response. The card carries the request ID and the step it belongs to.
+2. When the answer arrives, the flow checks that the sender is the original requester, that the request is still waiting at that step, and that the card is the latest one for it.
+3. If all three match, the answer is saved and the same request continues. Otherwise, the answer is ignored and logged.
+4. If nobody answers before the time limit, the request is closed and the requester is told to start a new one.
+
+The channel only gets a short status, such as "waiting for the requester". If someone replies in the thread anyway, nothing happens, so the first status message should say that answers belong in the card.
 
 ## Components
 
 | Component | Job in this solution | Good to know |
 | --- | --- | --- |
-| Microsoft Teams | The channel for requests, and the cards people answer | New messages are picked up every three minutes, and replies don’t start the flow ([Teams connector](https://learn.microsoft.com/en-us/connectors/teams/)) |
+| Microsoft Teams | The channel that starts requests, and direct cards for follow-up answers and approvals | New messages are picked up every three minutes, and thread replies don’t start the flow ([Teams connector](https://learn.microsoft.com/en-us/connectors/teams/)) |
 | Copilot Studio | The access agent and the role sub-agent | A child agent gets its own instructions and knowledge inside the main agent ([child agents](https://learn.microsoft.com/microsoft-copilot-studio/add-agent-child-agent)) |
 | Power Automate | Four flows: user lookup, approval and SLA, access activation with the license check, case report | One flow per job makes it easier to test and to find what failed |
 | Dataverse | Users and teams, role policy, license requirements, requests and SLA, decisions and reports | Role policy and license requirements are separate tables. A change to either doesn’t mean editing the agent |
@@ -97,7 +108,7 @@ The role policy decides what may be granted. The license requirements only decid
 | Users and teams | Team membership, manager or sponsor, and the access policy: which team may request access, for which DevOps projects and work item types, in which production environments | The flow authorizes the requester in step 4 |
 | Role policy | Allowed role IDs for each type of issue, who may request them, the allowed organizations, if approval is required, Merge or Replace, and the maximum time | The sub-agent proposes roles, and the flow validates them |
 | License requirements | The license each role needs | The flow checks licensing, just before activation |
-| Requests | DevOps task, user, target production environment, exact role IDs, organizations, Merge or Replace, start and end time | From the first message to the end of the session |
+| Requests | Request ID, current step, the latest card and its time limit, DevOps task, user, target production environment, exact role IDs, organizations, Merge or Replace, start and end time | From the first message to the end of the session |
 | Decisions and reports | The full authorized scope (user, DevOps task, environment, role IDs, organizations, Merge or Replace, start and end time), who approved it or which policy rule and version allowed it, when, the result of the license check, and the actual activation and revocation times with their outcome | Approval, activation, the end of the session and the case report |
 
 **How the access policy is checked.** The request passes step 4 only when all of these are true:
@@ -161,6 +172,7 @@ So the request, the authorization and the activation all use the same scope, wit
 
 - **Count the waiting time in the SLA.** Teams can take up to three minutes to pick up a message, and the batch job has its own schedule.
 - **Monitor the batch job.** If it stops, users don’t get access, and open sessions may not close on time. Send an alert when a session is still active after its planned end.
+- **Test direct cards with external users.** Many requesters may be guests in your tenant. Confirm that they receive the card and can answer it. If they can’t, use another path for them, such as a simple form that carries the same request ID.
 - **Use a standard channel.** Posting messages and cards to a private channel isn’t supported today.
 
 ### Cost
@@ -176,7 +188,7 @@ So the request, the authorization and the activation all use the same scope, wit
 4. **Set up Dataverse.** Start with the users, teams, access policy and role policy. Then add the license requirements as a separate table, and the request and decision tables last.
 5. **Build the flows one at a time.** Start with the user lookup, then approval, activation and the case report.
 6. **Add the agent last.** Connect the access agent to the flows, then add the role sub-agent. By then you know the process works without AI in it.
-7. **Test the bad cases.** A task number that doesn’t exist, a work item from another team’s project, an environment the team isn’t allowed to use, a role that isn’t in the policy, any part of the scope changed after authorization, a missing decision record, a user without the right license, a manager on holiday, a rejected request, a session that should have ended.
+7. **Test the bad cases.** A task number that doesn’t exist, a work item from another team’s project, an environment the team isn’t allowed to use, a role that isn’t in the policy, any part of the scope changed after authorization, a missing decision record, a reply in the thread, an answer from the wrong person, an old card, a card nobody answers, a user without the right license, a manager on holiday, a rejected request, a session that should have ended.
 8. **Pilot with one team.** Look at the first reports together with your auditor before you open it to everyone.
 
 ## Related resources
