@@ -67,7 +67,7 @@ The numbers match the arrows in the architecture diagram.
 1. **The requester asks in Teams.** A short message is enough: what the issue is, what access is needed, and the DevOps task number.
 2. **The access agent reads the request.** It picks out the keywords and the task number. Its replies go back to the same channel.
 3. **The agent checks the task in Azure DevOps.** If the task doesn’t exist, the agent asks for a valid one and the request waits.
-4. **A flow looks up the user.** It finds out if the person is internal or external, which team they belong to, and who their manager is.
+4. **A flow looks up and authorizes the user.** Using the authenticated Teams sender identity, it finds out if the person is internal or external, which team they belong to, and who their manager is. It then verifies against Dataverse policy that the requester is authorized for the validated work item and target production environment; if that check fails, it rejects the request before proceeding.
 5. **The license sub-agent makes a suggestion.** It looks for the license that best covers the issue. The user accepts it, or asks for a higher one based on their role.
 6. **The manager decides on higher requests.** The request goes to the manager, or to the nearest available team lead, and the SLA applies.
 7. **F&O activates the access.** The approved request is added to temporary role management, and the batch job activates the user.
