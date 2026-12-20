@@ -101,7 +101,7 @@ The batch job activates a session some time after the flow creates it, and it do
 1. **Create late.** The flow creates the session at the authorized start time, never in advance. The gap is then no longer than the batch interval.
 2. **Recheck while it’s pending.** Until the session is active, the flow repeats all the step 7 checks on a short interval, and when the requester, the work item or a policy changes. If a check fails, it cancels the pending session in F&O and marks the authorization as invalid.
 3. **Recheck at activation.** When the session becomes active, the flow runs the same checks again straight away. If one fails, it ends the session, confirms that the original roles are back, and alerts the security team.
-4. **Fail closed.** If the flow can’t complete a check, it treats it as failed. If it can’t cancel or end a session, it alerts an administrator to do it by hand.
+4. **Reject failed checks and recover failed revocations.** If the flow can’t complete a check, it treats it as failed and attempts to cancel or end the session. If it can’t cancel or end a session, it alerts an administrator to do it by hand. A pending session may still activate, or an active session may retain access, until revocation succeeds. This is manual recovery, not a fail-closed access guarantee.
 
 A short gap remains between the last check and the batch run. If your security rules don’t accept that, the check has to run inside F&O as part of the activation, which needs custom development there.
 
