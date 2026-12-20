@@ -98,12 +98,13 @@ The channel only gets a short status, such as "waiting for the requester". If so
 
 The batch job activates a session some time after the flow creates it, and it doesn’t know the rules in Dataverse. The design keeps that gap as short as possible, and corrects anything that slips through:
 
-1. **Create late.** The flow creates the session at the authorized start time, never in advance. The gap is then no longer than the batch interval.
+1. **Create late.** The flow creates the session at the authorized start time, never in advance. The gap is then normally about one batch interval, but it can be longer if the batch job is queued, delayed or stopped.
 2. **Recheck while it’s pending.** Until the session is active, the flow repeats all the step 7 checks on a short interval, and when the requester, the work item or a policy changes. If a check fails, it cancels the pending session in F&O and marks the authorization as invalid.
-3. **Recheck at activation.** When the session becomes active, the flow runs the same checks again straight away. If one fails, it ends the session, confirms that the original roles are back, and alerts the security team.
-4. **Reject failed checks and recover failed revocations.** If the flow can’t complete a check, it treats it as failed and attempts to cancel or end the session. If it can’t cancel or end a session, it alerts an administrator to do it by hand. A pending session may still activate, or an active session may retain access, until revocation succeeds. This is manual recovery, not a fail-closed access guarantee.
+3. **Set a limit for pending sessions.** Each session has a maximum waiting time. If it isn’t active by then, the flow cancels it, alerts the operations team, and the request has to pass step 7 again. A batch job that starts late must not find an old session to activate.
+4. **Recheck at activation.** When the session becomes active, the flow runs the same checks again straight away. If one fails, it ends the session, confirms that the original roles are back, and alerts the security team.
+5. **Fail closed.** If the flow can’t complete a check, it treats it as failed. If it can’t cancel or end a session, it alerts an administrator to do it by hand.
 
-A short gap remains between the last check and the batch run. If your security rules don’t accept that, the check has to run inside F&O as part of the activation, which needs custom development there.
+A gap remains between the last check and the batch run, and its length depends on the batch job. If your security rules don’t accept that, the check has to run inside F&O as part of the activation, which needs custom development there.
 
 ## Components
 
@@ -207,7 +208,7 @@ So the request, the authorization and the activation all use the same scope, wit
 4. **Set up Dataverse.** Start with the users, teams, access policy and role policy. Then add the license requirements as a separate table, and the request and decision tables last.
 5. **Build the flows one at a time.** Start with the user lookup, then approval, activation and the case report.
 6. **Add the agent last.** Connect the access agent to the flows, then add the role sub-agent. By then you know the process works without AI in it.
-7. **Test the bad cases.** A task number that doesn’t exist, a work item from another team’s project, an environment the team isn’t allowed to use, a role that isn’t in the policy, any part of the scope changed after authorization, a requester who leaves the team while the approval is pending, a work item that is closed or reassigned in that time, a role removed from the policy after approval, a policy that starts to require a person’s approval, a requester who loses access after the session is created but before the batch job runs, a cancellation that fails, a missing decision record, a reply in the thread, an answer from the wrong person, an old card, a card nobody answers, a user without the right license, a manager on holiday, a rejected request, a session that should have ended.
+7. **Test the bad cases.** A task number that doesn’t exist, a work item from another team’s project, an environment the team isn’t allowed to use, a role that isn’t in the policy, any part of the scope changed after authorization, a requester who leaves the team while the approval is pending, a work item that is closed or reassigned in that time, a role removed from the policy after approval, a policy that starts to require a person’s approval, a requester who loses access after the session is created but before the batch job runs, a batch job that is queued or stopped while a session is pending, a cancellation that fails, a missing decision record, a reply in the thread, an answer from the wrong person, an old card, a card nobody answers, a user without the right license, a manager on holiday, a rejected request, a session that should have ended.
 8. **Pilot with one team.** Look at the first reports together with your auditor before you open it to everyone.
 
 ## Related resources
