@@ -63,7 +63,7 @@ The solution supports the three principles for developers and consultants. These
 
 The design has three zones: people and their channel, the Power Platform environment, and the business systems.
 
-![Architecture diagram: Teams and the people involved on the left, Copilot Studio, Power Automate and Dataverse in the middle, Azure DevOps, Entra ID and Dynamics 365 F&O on the right](architecture.png)
+![Architecture diagram: Teams and the people involved on the left, Copilot Studio, Power Automate and Dataverse in the middle, Azure DevOps, Entra ID and Dynamics 365 F&O on the right](temporary-production-access-agent-architecture.png)
 
 Inside Power Platform, each product has one job. Copilot Studio understands the request. Power Automate does the steps that must run the same way every time. Dataverse keeps the rules and the history.
 
